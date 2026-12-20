@@ -183,6 +183,8 @@
   .lb-stage img{margin:auto;max-width:100%;max-height:100%;cursor:zoom-in;background:#fff;border-radius:4px}
   .lb-stage.zoom img{max-width:none;max-height:none;width:220%;cursor:zoom-out;margin:0}
   .lb-hint{font-size:13px;color:#CFE3E0;text-align:center;padding:0 14px}
+  .hint2{margin:6px 0 0;font-size:13.5px;color:var(--muted);line-height:1.6}
+  .modebox{margin:0 0 16px}
   .lp-btn:hover{background:#1c2625}
   .lp-btn:focus-visible{outline:3px solid #86c5bd;outline-offset:2px}
   footer{border-top:1px solid var(--line);background:#fff}
@@ -226,6 +228,7 @@
 </script>
 </head>
 <body>
+<noscript><div style="background:#FBEDE8;color:#A63D2A;padding:14px 16px;font-size:16px;line-height:1.7;font-weight:700;text-align:center">この画面では、計算が動きません。<br>パソコンのブラウザ（Chrome・Safari・Edgeなど）で開くか、公開されたURLから開いてください。</div></noscript>
 <div id="trialBar" role="status">お試し版</div>
 <div id="trialEnd" role="alert"><section class="card">
   <h1>お試し期間は終了しました</h1>
@@ -249,14 +252,30 @@
     <aside class="panel" aria-label="条件の設定">
       <h2>条件を選ぶ</h2>
 
+      <div class="modebox">
+        <div class="seg wide" role="group" aria-label="対象">
+          <button data-mode="new" aria-pressed="true">これから借りる</button>
+          <button data-mode="paying" aria-pressed="false">すでに返済中</button>
+        </div>
+      </div>
+
       <div class="field">
-        <div class="row"><label for="amount">借入額</label><span class="val" id="amountV"></span></div>
+        <div class="row"><label for="amount" id="amountL">借入額</label><span class="val" id="amountV"></span></div>
         <input id="amount" type="range" min="1000" max="15000" step="100">
       </div>
 
       <div class="field">
-        <div class="row"><label for="rate">当初金利（変動）</label><span class="val" id="rateV"></span></div>
+        <div class="row"><label for="rate" id="rateL">当初金利（変動）</label><span class="val" id="rateV"></span></div>
         <input id="rate" type="range" min="0.1" max="3.5" step="0.05">
+      </div>
+
+      <div class="field" id="payFields" style="display:none">
+        <div class="row"><label for="remain">完済まで、あと何年ですか</label><span class="val" id="remainV"></span></div>
+        <input id="remain" type="range" min="1" max="35" step="1">
+        <div class="row" style="margin-top:16px"><label for="elapsed">借りてから、何年たちましたか</label><span class="val" id="elapsedV"></span></div>
+        <input id="elapsed" type="range" min="1" max="34" step="1">
+        <p class="hint2" id="nextSw"></p>
+        <p class="hint2">今の毎月の返済額は、残債・残りの期間・今の金利から計算した金額です。実際の返済額とは、少し違うことがあります。5年ルールの切り替えの時期は、金融機関によって違います。目安としてご覧ください。</p>
       </div>
 
       <div class="field" style="margin-bottom:12px">
@@ -276,7 +295,7 @@
       <details class="adv">
         <summary>詳細設定</summary>
         <div class="inner">
-          <div class="field">
+          <div class="field" id="yearsField">
             <div class="row"><label for="years">返済期間</label><span class="val" id="yearsV"></span></div>
             <input id="years" type="range" min="10" max="35" step="1">
           </div>
@@ -468,7 +487,8 @@
 (function(){
 'use strict';
 const $ = s => document.querySelector(s);
-const DEF = {amount:7000, rate:1.3, scenario:'nikkei', rule125:true, years:35, cap:3.0, floor:1.0, incomeOn:false, income:1000, bd:'rule'};
+const DEF = {amount:7000, rate:1.3, scenario:'nikkei', rule125:true, years:35, cap:3.0, floor:1.0, incomeOn:false, income:1000, bd:'rule', mode:'new', elapsed:3, remain:32};
+let yearsNew = 35;
 let S = Object.assign({}, DEF);
 const r2 = x => Math.round(x*100)/100;
 
@@ -481,6 +501,7 @@ function pmt(balance, annualPct, months){
 }
 function simulate(o){
   const N = o.years*12;
+  const FR = (o.firstRev==null) ? 60 : o.firstRev;
   let balance = o.principal;
   let payment = pmt(o.principal, o.rateAtMonth(1), N);
   let prevRate = o.rateAtMonth(1);
@@ -492,7 +513,7 @@ function simulate(o){
     if(m>1){
       if(!o.rule5){
         if(rate!==prevRate) payment = pmt(balance, rate, remaining);
-      }else if((m-1)%60===0){
+      }else if(m-1>=FR && (m-1-FR)%60===0){
         let np = pmt(balance, rate, remaining);
         if(o.rule125 && np > lastRev*1.25){ np = lastRev*1.25; capped = true; }
         payment = np; lastRev = np;
@@ -531,7 +552,7 @@ const man0 = y => nf(y/10000)+'万円';
 const man1 = y => (Math.round(y/1000)/10).toLocaleString('ja-JP',{minimumFractionDigits:1,maximumFractionDigits:1})+'万円';
 const yen = y => nf(y)+'円';
 function after(m){
-  const k = m-1; if(k<=0) return '開始時';
+  const k = m-1; if(k<=0) return S.mode==='paying' ? '今' : '開始時';
   const y = Math.floor(k/12), mo = k%12;
   return (y?y+'年':'')+(mo?mo+'カ月':'')+'後';
 }
@@ -670,20 +691,23 @@ function barChart(el, o){
 let C = null;
 const SW = c => `<span class="sw" style="background:${c}"></span>`;
 
-function scenarioDesc(){
+function scenarioDesc(){ const s = scenarioDesc0(); return S.mode==='paying' ? s.replace('当初金利','今の金利') : s; }
+function scenarioDesc0(){
   if(S.scenario==='nikkei') return `<span class="tag src">基準</span>半年後+0.5%、1年後+0.25%、1年半後+0.25%。その後は変わりません。`;
   if(S.scenario==='slow') return `<span class="tag asm">仮定</span>毎年+0.1%ずつ上がり、10年後に基準シナリオと同じ水準（当初金利+1.0%）で止まります。`;
   if(S.scenario==='up') return `<span class="tag asm">仮定</span>3カ月ごとに+0.25%ずつ上がり、上限（${S.cap.toFixed(2)}%）で止まります。`;
   return `<span class="tag asm">仮定</span>基準シナリオと同じように上がったあと、3年目の終わりから半年ごとに-0.25%ずつ下がり、下限（${S.floor.toFixed(2)}%）で止まります。`;
 }
 
+function firstRev(){ return S.mode==='paying' ? 60-(S.elapsed*12)%60 : 60; }
 function compute(){
   const rateFn = makeRate(S), N = S.years*12;
-  const base = {principal:S.amount*10000, years:S.years, rateAtMonth:rateFn};
+  const F = firstRev();
+  const base = {principal:S.amount*10000, years:S.years, rateAtMonth:rateFn, firstRev:F};
   const A = simulate(Object.assign({rule5:false, rule125:false}, base));
   const R = simulate(Object.assign({rule5:true, rule125:S.rule125}, base));
   const rates = []; for(let k=1;k<=N;k++) rates.push(rateFn(k));
-  C = {A, R, rates, N};
+  C = {A, R, rates, N, F};
 }
 
 function renderTabs(){
@@ -710,6 +734,18 @@ function renderControls(){
   $('#amountV').textContent = nf(S.amount)+'万円';
   $('#rateV').textContent = S.rate.toFixed(2)+'%';
   $('#yearsV').textContent = S.years+'年';
+  const pay = S.mode==='paying';
+  $('#amountL').textContent = pay ? '今の残債' : '借入額';
+  $('#rateL').textContent = pay ? '今の金利（変動）' : '当初金利（変動）';
+  $('#payFields').style.display = pay ? '' : 'none';
+  $('#yearsField').style.display = pay ? 'none' : '';
+  $('#remainV').textContent = S.remain+'年';
+  $('#elapsedV').textContent = S.elapsed+'年';
+  if(pay){
+    const F = firstRev();
+    $('#nextSw').innerHTML = '次の5年ルールの切り替え：あと<b>'+(F/12)+'年</b>後（目安）　／　借りたときの返済期間：約'+(S.elapsed+S.remain)+'年';
+  }
+  document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode===S.mode));
   $('#capV').textContent = S.cap.toFixed(2)+'%';
   $('#floorV').textContent = S.floor.toFixed(2)+'%';
   $('#incomeV').textContent = nf(S.income)+'万円';
@@ -717,30 +753,33 @@ function renderControls(){
   renderTabs();
   document.querySelectorAll('[data-bd]').forEach(b => b.setAttribute('aria-pressed', b.dataset.bd===S.bd));
   $('#scenDesc').innerHTML = scenarioDesc();
-  const same = S.amount===DEF.amount && S.rate===DEF.rate && S.years===DEF.years && S.scenario==='nikkei';
+  const same = S.mode==='new' && S.amount===DEF.amount && S.rate===DEF.rate && S.years===DEF.years && S.scenario==='nikkei';
   const bd = $('#condBadge');
   bd.className = 'badge'+(same?'':' changed');
+  if(pay){ bd.className='badge changed'; bd.innerHTML='<span class="dot"></span>返済中の方の試算（残債'+nf(S.amount)+'万円・あと'+S.years+'年・今の金利'+S.rate.toFixed(2)+'%）'; return; }
   bd.innerHTML = same ? '<span class="dot"></span>基準条件のまま（7,000万円・35年・当初1.3%）'
                       : '<span class="dot"></span>基準条件から変更しています';
 }
 
 function renderSummary(){
-  const {A,R,N} = C;
+  const {A,R,N,F} = C;
+  const pay = S.mode==='paying';
   const pa = A.rows.map(r=>r.payment), pr = R.rows.map(r=>r.payment);
   const maxA = Math.max(...pa), maxR = Math.max(...pr);
   const iA = pa.findIndex(v=>v>=maxA-0.5), iR = pr.findIndex(v=>v>=maxR-0.5);
   const totalDiff = R.totalInterest-A.totalInterest;
-  const balA = N>=60 ? A.rows[59].balance : null, balR = N>=60 ? R.rows[59].balance : null;
+  const balA = N>=F ? A.rows[F-1].balance : null, balR = N>=F ? R.rows[F-1].balance : null;
 
   // ひとこと
   let relief = 0;
-  for(let i=0; i<Math.min(60,pa.length,pr.length); i++) relief = Math.max(relief, pa[i]-pr[i]);
+  for(let i=0; i<Math.min(F,pa.length,pr.length); i++) relief = Math.max(relief, pa[i]-pr[i]);
   const parts = [];
-  if(relief>=1000) parts.push(`最初の5年間は、5年ルールありのほうが毎月<b>最大約${man1(relief)}</b>軽くなります。`);
-  if(N>60 && pa[60]!=null && pr[60]!=null){
-    const d = pr[60]-pa[60];
-    if(d>=1000) parts.push(`5年後に返済額が見直され、ルールなしより<b>毎月約${man1(d)}重く</b>なります。`);
-    else if(d<=-1000) parts.push(`5年後の見直し後も、ルールなしより<b>毎月約${man1(-d)}軽い</b>ままです。`);
+  if(relief>=1000) parts.push(`${pay?'次の切り替えまでの'+(F/12)+'年間':'最初の5年間'}は、5年ルールありのほうが毎月<b>最大約${man1(relief)}</b>軽くなります。`);
+  if(N>F && pa[F]!=null && pr[F]!=null){
+    const d = pr[F]-pa[F];
+    const w = pay ? (F/12)+'年後の切り替えで' : '5年後に', w2 = pay ? (F/12)+'年後の切り替え後も' : '5年後の見直し後も';
+    if(d>=1000) parts.push(`${w}返済額が見直され、ルールなしより<b>毎月約${man1(d)}重く</b>なります。`);
+    else if(d<=-1000) parts.push(`${w2}、ルールなしより<b>毎月約${man1(-d)}軽い</b>ままです。`);
   }
   if(Math.abs(totalDiff)>=10000) parts.push(`総利息は、5年ルールありのほうが<b>約${man0(Math.abs(totalDiff))}${totalDiff>0?'多く':'少なく'}</b>なります。`);
   $('#insight').innerHTML = parts.length ? parts.join('') : 'この条件では、5年ルールの有無による差はほとんどありません。';
@@ -752,18 +791,18 @@ function renderSummary(){
     const bd = balR-balA;
     const bdTxt = Math.abs(bd)<10000 ? 'ほぼ同じ' : (bd>0?'+':'−')+man0(Math.abs(bd));
     const bdCap = Math.abs(bd)<10000 ? '差は小さい' : (bd>0 ? '5年ルールありのほうが多く残る' : '5年ルールありのほうが少ない');
-    card3 = `<div class="card kpi"><h3>5年後に残っているローン（残債）</h3>
+    card3 = `<div class="card kpi"><h3>${pay?(F/12)+'年後':'5年後'}に残っているローン（残債）</h3>
       <div class="big">${bdTxt}</div><p class="cap">${bdCap}</p>
       <ul><li><span>${SW('var(--teal)')}5年ルールあり</span><span>${man0(balR)}</span></li>
       <li><span>${SW('var(--terra)')}5年ルールなし</span><span>${man0(balA)}</span></li></ul></div>`;
   }
   $('#cards').innerHTML = `
-    <div class="card kpi"><h3>総利息の差（${S.years}年間の合計）</h3>
+    <div class="card kpi"><h3>総利息の差（${pay?'残り':''}${S.years}年間の合計）</h3>
       <div class="big">${diffTxt}</div><p class="cap">${diffCap}</p>
       <ul><li><span>${SW('var(--teal)')}5年ルールあり</span><span>${man0(R.totalInterest)}</span></li>
       <li><span>${SW('var(--terra)')}5年ルールなし</span><span>${man0(A.totalInterest)}</span></li></ul></div>
     <div class="card kpi"><h3>毎月の返済額が最も高くなるとき</h3>
-      <div class="big">${man1(Math.max(maxA,maxR))}</div><p class="cap">当初は ${yen(pa[0])}</p>
+      <div class="big">${man1(Math.max(maxA,maxR))}</div><p class="cap">${pay?'今は':'当初は'} ${yen(pa[0])}</p>
       <ul><li><span>${SW('var(--teal)')}5年ルールあり</span><span>${man1(maxR)}（${after(iR+1)}〜）</span></li>
       <li><span>${SW('var(--terra)')}5年ルールなし</span><span>${man1(maxA)}（${after(iA+1)}〜）</span></li></ul></div>
     ${card3}`;
@@ -784,7 +823,7 @@ function renderSummary(){
 }
 
 function renderCharts(){
-  const {A,R,rates,N} = C;
+  const {A,R,rates,N,F} = C;
   const col = (rows,key,i) => rows[i] ? rows[i][key] : null;
   const payA = [], payR = [], balA = [], balR = [];
   for(let i=0;i<N;i++){
@@ -814,10 +853,11 @@ function renderCharts(){
     data.push({p:p/10000, i:it/10000, u:un/10000});
   }
   const sh = k => { const r = X.rows[k]; return r ? (r.interest-r.unpaid)/r.payment*100 : null; };
-  const s0 = sh(0), s60 = N>=60 ? sh(59) : null;
+  const s0 = sh(0), s60 = N>=F ? sh(F-1) : null;
+  const pay = S.mode==='paying';
   const label = S.bd==='rule' ? '5年ルールあり' : '5年ルールなし';
   $('#bdDesc').textContent = (s0!=null && s60!=null)
-    ? `${label}：毎月の返済のうち利息が占める割合は、開始時 ${s0.toFixed(0)}% → 5年後 ${s60.toFixed(0)}%`
+    ? `${label}：毎月の返済のうち利息が占める割合は、${pay?'今':'開始時'} ${s0.toFixed(0)}% → ${pay?(F/12):5}年後 ${s60.toFixed(0)}%`
     : `${label}の、1年ごとの元本と利息の合計です。`;
   barChart($('#chBreak'), {
     data, aria:`元本と利息の内訳（${label}）。年ごとの積み上げ棒グラフ`,
@@ -850,14 +890,22 @@ function bindRange(id, key, scale){
   el.addEventListener('input', () => { S[key] = parseFloat(el.value); update(); });
 }
 bindRange('amount','amount'); bindRange('rate','rate'); bindRange('years','years');
+bindRange('remain','remain'); bindRange('elapsed','elapsed');
+$('#remain').addEventListener('input', () => { S.years = S.remain; update(); });
+document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => {
+  const to = b.dataset.mode; if(to===S.mode) return;
+  if(to==='paying'){ yearsNew = S.years; S.years = S.remain; }
+  else { S.remain = S.years; $('#remain').value = S.remain; S.years = yearsNew; $('#years').value = S.years; }
+  S.mode = to; update();
+}));
 bindRange('cap','cap'); bindRange('floor','floor'); bindRange('income','income');
 $('#r125').addEventListener('change', e => { S.rule125 = e.target.checked; update(); });
 $('#incOn').addEventListener('change', e => { S.incomeOn = e.target.checked; update(); });
 document.querySelectorAll('[data-sc]').forEach(b => b.addEventListener('click', () => { S.scenario = b.dataset.sc; update(); }));
 document.querySelectorAll('[data-bd]').forEach(b => b.addEventListener('click', () => { S.bd = b.dataset.bd; update(); }));
 $('#reset').addEventListener('click', () => {
-  S = Object.assign({}, DEF);
-  ['amount','rate','years','cap','floor','income'].forEach(k => { $('#'+k).value = S[k]; });
+  S = Object.assign({}, DEF); yearsNew = 35;
+  ['amount','rate','years','remain','elapsed','cap','floor','income'].forEach(k => { $('#'+k).value = S[k]; });
   $('#r125').checked = S.rule125; $('#incOn').checked = S.incomeOn;
   update();
 });
